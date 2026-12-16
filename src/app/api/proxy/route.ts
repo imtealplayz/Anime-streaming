@@ -98,11 +98,22 @@ export async function GET(request: NextRequest) {
           .map((line) => {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith("#")) {
-              if (trimmed.startsWith("#EXT-X-KEY:") || trimmed.startsWith("#EXT-X-MAP:")) {
+              // HLS masters can reference alternate audio and subtitle playlists
+              // through URI attributes on EXT-X-MEDIA, not only keys/maps. Leaving
+              // those URLs untouched makes the browser request Aniraku directly,
+              // where its edge rejects AnimeTeal's origin with 403. Relay every
+              // HTTP(S) URI attribute through this same-origin proxy.
+              if (trimmed.startsWith("#") && trimmed.includes("URI=")) {
                 return trimmed.replace(/URI="([^"]+)"/g, (match, uriStr) => {
-                  const absoluteUri = uriStr.startsWith("http")
-                    ? uriStr
-                    : new URL(uriStr, baseUrl).toString();
+                  let absoluteUri: string;
+                  try {
+                    absoluteUri = new URL(uriStr, baseUrl).toString();
+                  } catch {
+                    return match;
+                  }
+                  if (!absoluteUri.startsWith("http://") && !absoluteUri.startsWith("https://")) {
+                    return match;
+                  }
                   const proxyUri = `/api/proxy?url=${encodeURIComponent(absoluteUri)}${
                     referer ? `&referer=${encodeURIComponent(referer)}` : ""
                   }`;
