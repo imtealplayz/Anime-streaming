@@ -8,9 +8,9 @@ const AnimeTealPlayer = dynamic(() => import("@/components/animeteal-player"), {
   ssr: false,
 });
 import { useGetEpisodeData } from "@/query/get-episode-data";
-import { Captions, Mic, AlertCircle, Tv } from "lucide-react";
+import { Captions, Mic, AlertCircle, Tv, ChevronLeft, ChevronRight } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
@@ -31,6 +31,8 @@ type FallbackLanguagePools = {
 
 const VideoPlayerSection = () => {
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
   const animeIdParam = searchParams.get("anime") || "";
   const epParam = searchParams.get("ep");
   const episodeIdParam = searchParams.get("episode") || "";
@@ -47,8 +49,8 @@ const VideoPlayerSection = () => {
   // Resolve active episode ID prioritizing ?ep= parameter
   const activeEpisodeId =
     targetEpByNumber?.episodeId ||
-    selectedEpisode ||
     episodeIdParam ||
+    selectedEpisode ||
     allEpisodesData?.episodes?.[0]?.episodeId ||
     "";
 
@@ -109,8 +111,34 @@ const VideoPlayerSection = () => {
   const providerNames = Object.keys(rawProviders);
 
   // Extract current episode number from activeEpisodeId
+  const episodeList = allEpisodesData?.episodes ?? [];
   const currentEpNumber =
-    allEpisodesData?.episodes?.find((e) => e.episodeId === activeEpisodeId)?.number || 1;
+    episodeList.find((e) => e.episodeId === activeEpisodeId)?.number ||
+    (epParam ? Number(epParam) : 1);
+  const currentEpisodeIndex = episodeList.findIndex((episode) => episode.number === currentEpNumber);
+  const previousEpisode = currentEpisodeIndex > 0 ? episodeList[currentEpisodeIndex - 1] : undefined;
+  const nextEpisode = currentEpisodeIndex >= 0 ? episodeList[currentEpisodeIndex + 1] : undefined;
+
+  const navigateToEpisode = (targetEpisode?: (typeof episodeList)[number]) => {
+    if (!targetEpisode || !pathname) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("anime", animeIdParam);
+    params.set("ep", String(targetEpisode.number));
+    params.set("episode", targetEpisode.episodeId);
+    router.push(pathname + "?" + params.toString(), { scroll: false });
+  };
+
+  const episodeNavigation = (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/75 p-3">
+      <Button size="sm" variant="outline" disabled={!previousEpisode} onClick={() => navigateToEpisode(previousEpisode)} className="border-slate-700 bg-slate-800/80 text-gray-200 hover:bg-slate-700 disabled:opacity-40">
+        <ChevronLeft className="mr-1 h-4 w-4" /> Previous Episode
+      </Button>
+      <span className="text-xs font-semibold text-slate-400">Episode {currentEpNumber}{episodeList.length ? " / " + episodeList.length : ""}</span>
+      <Button size="sm" variant="outline" disabled={!nextEpisode} onClick={() => navigateToEpisode(nextEpisode)} className="border-slate-700 bg-slate-800/80 text-gray-200 hover:bg-slate-700 disabled:opacity-40">
+        Next Episode <ChevronRight className="ml-1 h-4 w-4" />
+      </Button>
+    </div>
+  );
 
   // In fallback mode, language availability comes from Aniraku's actual
   // per-language server discovery, not the legacy provider metadata.
@@ -337,25 +365,32 @@ const VideoPlayerSection = () => {
       }
     };
 
-    Promise.all([discoverLanguage("sub"), discoverLanguage("dub")]).then(
-      ([subResult, dubResult]) => {
-        if (!isCurrent || controller.signal.aborted) return;
+    const preferredLanguage = preferredCategory;
+    const otherLanguage = preferredLanguage === "sub" ? "dub" : "sub";
+    const preferredPromise = discoverLanguage(preferredLanguage);
+    const otherPromise = discoverLanguage(otherLanguage);
 
-        setAnirakuFallbackPools({
-          sub: subResult.pool,
-          dub: dubResult.pool,
-        });
+    preferredPromise.then((preferredResult) => {
+      if (!isCurrent || controller.signal.aborted || !preferredResult.pool) return;
+      setAnirakuFallbackPools((current) => ({ ...current, [preferredLanguage]: preferredResult.pool }));
+      setAnirakuFallbackError("");
+      setAnirakuFallbackLoading(false);
+    });
 
-        const errors = [
-          !subResult.pool ? subResult.error : null,
-          !dubResult.pool ? dubResult.error : null,
-        ].filter(Boolean);
-        setAnirakuFallbackError(
-          !subResult.pool && !dubResult.pool ? errors.join(" ") : "",
-        );
-        setAnirakuFallbackLoading(false);
-      },
-    );
+    Promise.all([preferredPromise, otherPromise]).then(([preferredResult, otherResult]) => {
+      if (!isCurrent || controller.signal.aborted) return;
+      setAnirakuFallbackPools({
+        sub: preferredLanguage === "sub" ? preferredResult.pool : otherResult.pool,
+        dub: preferredLanguage === "dub" ? preferredResult.pool : otherResult.pool,
+      });
+      if (!preferredResult.pool && otherResult.pool) {
+        setPreferredCategory(otherLanguage);
+        localStorage.setItem("preferredCategory", otherLanguage);
+      }
+      const errors = [!preferredResult.pool ? preferredResult.error : null, !otherResult.pool ? otherResult.error : null].filter(Boolean);
+      setAnirakuFallbackError(!preferredResult.pool && !otherResult.pool ? errors.join(" ") : "");
+      setAnirakuFallbackLoading(false);
+    });
 
     return () => {
       isCurrent = false;
@@ -465,6 +500,7 @@ const VideoPlayerSection = () => {
             );
           }}
         />
+        {episodeNavigation}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-900/80 p-4 shadow-lg">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-bold tracking-wider text-slate-400">CATEGORY:</span>
@@ -533,6 +569,7 @@ const VideoPlayerSection = () => {
         autoSkip={autoSkip}
         onError={() => setUseFallback(true)}
       />
+      {episodeNavigation}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 w-full p-5 bg-slate-900/80 backdrop-blur-md rounded-b-2xl border-t border-white/10 shadow-lg">
         <div className="flex flex-col gap-3 w-full md:w-auto">
           <div className="flex flex-wrap items-center gap-3">
