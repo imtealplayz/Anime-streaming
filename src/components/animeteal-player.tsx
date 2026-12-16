@@ -423,7 +423,18 @@ function AnimeTealPlayer({
             if (hlsInstanceRef.current) {
               hlsInstanceRef.current.destroy();
             }
-            const hls = new Hls();
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: false,
+              startFragPrefetch: true,
+              startLevel: -1,
+              capLevelToPlayerSize: true,
+              maxBufferLength: 45,
+              maxMaxBufferLength: 180,
+              maxBufferSize: 80 * 1024 * 1024,
+              backBufferLength: 30,
+              maxBufferHole: 0.5,
+            });
             hls.loadSource(url);
             hls.attachMedia(videoElement);
             hls.on(Hls.Events.ERROR, (event, data) => {
@@ -531,7 +542,7 @@ function AnimeTealPlayer({
       volume: 0.8,
       isLive: false,
       muted: false,
-      autoplay: false,
+      autoplay: true,
       autoOrientation: true,
       pip: true,
       autoSize: false,
@@ -567,6 +578,8 @@ function AnimeTealPlayer({
     const mediaSession =
       typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
     const video = art.video;
+    video.preload = "auto";
+    video.autoplay = true;
 
     const setMediaSessionPosition = (force = false) => {
       if (!mediaSession) return;
@@ -863,6 +876,9 @@ function AnimeTealPlayer({
     // --- Event Listeners ---
     art.on("ready", () => {
       console.log("ArtPlayer ready. Duration:", art.duration);
+      void video.play().catch(() => {
+        art.notice.show = "Autoplay was blocked by your browser. Press Play to start.";
+      });
       // Adjust subtitle size initially
       art.subtitle.style({
         fontSize: art.height * 0.04 + "px", // Adjust multiplier as needed
