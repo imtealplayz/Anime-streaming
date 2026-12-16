@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "bom1";
 export const maxDuration = 30;
 
 const ANIRAKU_API_BASE_URL = "https://api.aniraku.tech";
