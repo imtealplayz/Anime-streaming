@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
+export const maxDuration = 30;
 
 export async function GET(request: NextRequest) {
   const requestUrl = request.url;
@@ -52,8 +54,15 @@ export async function GET(request: NextRequest) {
     };
 
     // Attempt 1: Fetch with provided Referer and Origin
+    const requestedRange = request.headers.get("range");
+    const requestedIfRange = request.headers.get("if-range");
+    const rangeHeaders: Record<string, string> = {};
+    if (requestedRange) rangeHeaders.Range = requestedRange;
+    if (requestedIfRange) rangeHeaders["If-Range"] = requestedIfRange;
+
     const fetchHeaders: Record<string, string> = {
       ...baseHeaders,
+      ...rangeHeaders,
       Referer: referer,
       Origin: origin,
     };
@@ -66,7 +75,7 @@ export async function GET(request: NextRequest) {
     // Attempt 2: Fallback without Referer/Origin if 404/403
     if (!response.ok && (response.status === 404 || response.status === 403)) {
       response = await fetch(targetUrl, {
-        headers: baseHeaders,
+        headers: { ...baseHeaders, ...rangeHeaders },
         redirect: "follow",
       });
     }
@@ -151,17 +160,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const arrayBuffer = await response.arrayBuffer();
-    return new NextResponse(Buffer.from(arrayBuffer), {
-      status: 200,
-      headers: {
-        "Content-Type": contentType || "application/octet-stream",
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, OPTIONS",
-        "Access-Control-Allow-Headers": "*",
-        "Cache-Control": "public, max-age=3600",
-      },
+    // Stream media bytes through instead of waiting for each full segment.
+    const passthroughHeaders = new Headers({
+      "Content-Type": contentType || "application/octet-stream",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers": "*",
+      "Cache-Control": "public, max-age=180, s-maxage=900, stale-while-revalidate=1800",
     });
+    for (const headerName of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+      const value = response.headers.get(headerName);
+      if (value) passthroughHeaders.set(headerName, value);
+    }
+    return new NextResponse(response.body, { status: response.status, headers: passthroughHeaders });
   } catch (error: any) {
     console.error("Proxy error:", error);
     return new NextResponse(`Proxy server error: ${error?.message || "Unknown"}`, {
