@@ -1,6 +1,5 @@
 "use client";
 
-import Loading from "@/app/loading";
 import parse from "html-react-parser";
 import { ROUTES } from "@/constants/routes";
 
@@ -82,11 +81,20 @@ const Layout = (props: Props) => {
     }
   }, [episodes, episodeId, epNumberParam, setSelectedEpisode]);
 
-  if (isLoading) return <Loading />;
+  // Let the episode player render while anime metadata loads separately.
+  if (isLoading || !anime?.anime.info) {
+    return (
+      <Container className="mt-[6.5rem] space-y-10 pb-20">
+        <div className="grid lg:grid-cols-4 grid-cols-1 gap-y-5 gap-x-10 h-auto w-full">
+          <div className="lg:col-span-3 col-span-1 lg:mb-0">{props.children}</div>
+          <div className="col-span-1 min-h-[24rem] rounded-2xl border border-white/10 bg-slate-900/50 animate-pulse" />
+        </div>
+      </Container>
+    );
+  }
 
   return (
-    anime?.anime.info && (
-      <Container className="mt-[6.5rem] space-y-10 pb-20">
+    <Container className="mt-[6.5rem] space-y-10 pb-20">
         <div className="grid lg:grid-cols-4 grid-cols-1 gap-y-5 gap-x-10 h-auto w-full">
           <div className="lg:col-span-3 col-span-1 lg:mb-0">
             {props.children}
@@ -164,7 +172,6 @@ const Layout = (props: Props) => {
           anime={anime?.recommendedAnimes as IAnime[]}
         />
       </Container>
-    )
   );
 };
 export default Layout;
