@@ -15,8 +15,8 @@ android {
         applicationId = "com.imtealplayz.animeteal"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.2.7"
+        versionCode = 12
+        versionName = "2.2.8"
     }
 
     signingConfigs {
@@ -69,6 +69,7 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-database:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

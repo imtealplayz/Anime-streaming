@@ -70,6 +70,7 @@ private val Teal = Color(0xFF2DD4BF)
 private val Muted = Color(0xFF9AAAB4)
 
 private enum class MainTab { HOME, SEARCH, LIBRARY, SETTINGS }
+private enum class SettingsPage { HOME, ACCOUNT, SUBTITLES }
 
 private data class WatchEntry(
     val anime: AnimeItem,
@@ -85,6 +86,8 @@ private data class PlaybackSession(
     val category: String,
     val initialPositionMs: Long,
     val sourceRefreshAttempts: Int = 0,
+    val previousEpisode: EpisodeItem? = null,
+    val nextEpisode: EpisodeItem? = null,
 )
 
 private class LocalLibrary(context: Context) {
@@ -229,6 +232,7 @@ fun AnimeTealApp() {
     }
 
     var tab by remember { mutableStateOf(MainTab.HOME) }
+    var settingsPage by remember { mutableStateOf(SettingsPage.HOME) }
     var selectedAnime by remember { mutableStateOf<AnimeItem?>(null) }
     var playerState by remember { mutableStateOf<PlaybackSession?>(null) }
     var resolving by remember { mutableStateOf(false) }
@@ -343,6 +347,16 @@ fun AnimeTealApp() {
                     it.anime.id == anime.id && it.episode.id == episode.id
                 }?.positionMs ?: 0L).coerceAtLeast(0L)
 
+                // Episode metadata is cached when playback starts from the detail page.
+                val episodeList = try {
+                    api.episodes(anime.id)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val episodeIndex = episodeList.indexOfFirst { it.number == episode.number }
+                val previousEpisode = if (episodeIndex > 0) episodeList[episodeIndex - 1] else null
+                val nextEpisode = if (episodeIndex >= 0) episodeList.getOrNull(episodeIndex + 1) else null
+
                 library.saveProgress(anime, episode, savedPositionMs)
                 history.clear()
                 history.addAll(library.history())
@@ -354,6 +368,8 @@ fun AnimeTealApp() {
                     category = category,
                     initialPositionMs = savedPositionMs,
                     sourceRefreshAttempts = if (refreshSources) refreshAttemptCount + 1 else refreshAttemptCount,
+                    previousEpisode = previousEpisode,
+                    nextEpisode = nextEpisode,
                 )
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Unable to resolve this episode."
@@ -364,10 +380,18 @@ fun AnimeTealApp() {
         }
     }
 
-    BackHandler(enabled = playerState != null || selectedAnime != null || tab != MainTab.HOME) {
+    BackHandler(
+        enabled = updateInfo?.isRequired == true ||
+            playerState != null || selectedAnime != null ||
+            (tab == MainTab.SETTINGS && settingsPage != SettingsPage.HOME) ||
+            tab != MainTab.HOME,
+    ) {
         when {
+            updateInfo?.isRequired == true -> Unit
             playerState != null -> playerState = null
             selectedAnime != null -> selectedAnime = null
+            tab == MainTab.SETTINGS && settingsPage != SettingsPage.HOME ->
+                settingsPage = SettingsPage.HOME
             else -> tab = MainTab.HOME
         }
     }
@@ -392,6 +416,11 @@ fun AnimeTealApp() {
                         episode = state.episode,
                         stream = state.stream,
                         category = state.category,
+                        previousEpisode = state.previousEpisode,
+                        nextEpisode = state.nextEpisode,
+                        onNavigateEpisode = { targetEpisode ->
+                            startEpisode(state.anime, targetEpisode, state.category)
+                        },
                         subtitlePreferences = subtitlePreferences,
                         onSubtitlePreferencesChange = ::changeSubtitlePreferences,
                         initialPositionMs = state.initialPositionMs,
@@ -494,7 +523,10 @@ fun AnimeTealApp() {
                                 )
                                 NavigationBarItem(
                                     selected = tab == MainTab.SETTINGS,
-                                    onClick = { tab = MainTab.SETTINGS },
+                                    onClick = {
+                                        settingsPage = SettingsPage.HOME
+                                        tab = MainTab.SETTINGS
+                                    },
                                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                                     label = { Text("Settings") },
                                     colors = navColors(),
@@ -519,35 +551,41 @@ fun AnimeTealApp() {
                                     watchLater = watchLater,
                                     onAnimeClick = { selectedAnime = it },
                                 )
-                                MainTab.SETTINGS -> Column(Modifier.fillMaxSize()) {
-                                    AccountSettingsCard(
-                                        account = authAccount,
-                                        loading = authBusy,
-                                        error = authError,
-                                        onSignIn = {
-                                            try {
-                                                authError = null
-                                                discordAuth.beginLogin(context)
-                                            } catch (error: Exception) {
-                                                authError = error.message ?: "Could not open Discord sign-in."
-                                            }
-                                        },
-                                        onSignOut = {
-                                            scope.launch {
-                                                authBusy = true
-                                                discordAuth.logout()
-                                                authAccount = null
-                                                authBusy = false
-                                            }
-                                        },
-                                    )
-                                    Box(Modifier.weight(1f)) {
-                                        SubtitleSettingsScreen(
-                                            preferences = subtitlePreferences,
-                                            onChange = ::changeSubtitlePreferences,
-                                        )
-                                    }
+                                MainTab.SETTINGS -> when (settingsPage) {
+                    SettingsPage.HOME -> SettingsHomeScreen(
+                        onAccountClick = { settingsPage = SettingsPage.ACCOUNT },
+                        onSubtitlesClick = { settingsPage = SettingsPage.SUBTITLES },
+                    )
+                    SettingsPage.ACCOUNT -> Column(Modifier.fillMaxSize()) {
+                        SettingsDetailHeader("Account", onBack = { settingsPage = SettingsPage.HOME })
+                        AccountSettingsCard(
+                            account = authAccount,
+                            loading = authBusy,
+                            error = authError,
+                            onSignIn = {
+                                try {
+                                    authError = null
+                                    discordAuth.beginLogin(context)
+                                } catch (error: Exception) {
+                                    authError = error.message ?: "Could not open Discord sign-in."
                                 }
+                            },
+                            onSignOut = {
+                                scope.launch {
+                                    authBusy = true
+                                    discordAuth.logout()
+                                    authAccount = null
+                                    authBusy = false
+                                }
+                            },
+                        )
+                    }
+                    SettingsPage.SUBTITLES -> SubtitleSettingsScreen(
+                        preferences = subtitlePreferences,
+                        onChange = ::changeSubtitlePreferences,
+                        onBack = { settingsPage = SettingsPage.HOME },
+                    )
+                }
                             }
                             if (resolving || errorMessage != null) {
                                 ResolveOverlay(resolving, errorMessage, { errorMessage = null }, resolvingMessage)
@@ -569,7 +607,16 @@ fun AnimeTealApp() {
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("Version ${availableUpdate.versionName} is ready. Open AnimeTeal's official download page to get the update.")
+                        Text(
+                            if (availableUpdate.isRequired) {
+                                "This version is no longer supported. Update to AnimeTeal " +
+                                    availableUpdate.versionName +
+                                    " before continuing. The app will not work until it is updated."
+                            } else {
+                                "Version " + availableUpdate.versionName +
+                                    " is ready. Open AnimeTeal's official download page to get the update."
+                            }
+                        )
                         if (availableUpdate.releaseNotes.isNotBlank()) {
                             Text(
                                 availableUpdate.releaseNotes,
@@ -613,6 +660,67 @@ fun AnimeTealApp() {
                 titleContentColor = Color.White,
                 textContentColor = Color.White,
             )
+        }
+    }
+}
+
+@Composable
+private fun SettingsHomeScreen(
+    onAccountClick: () -> Unit,
+    onSubtitlesClick: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().background(AppBg).verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Settings", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+        Text("Manage your account and player appearance.", color = Muted, fontSize = 12.sp)
+        SettingsOptionCard(
+            title = "Account",
+            description = "Discord sign-in and your AnimeTeal account.",
+            onClick = onAccountClick,
+        )
+        SettingsOptionCard(
+            title = "Subtitles",
+            description = "Font, size, colour, background, outline and position.",
+            onClick = onSubtitlesClick,
+        )
+    }
+}
+
+@Composable
+private fun SettingsDetailHeader(title: String, onBack: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+        TextButton(
+            onClick = onBack,
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+        ) {
+            Text("‹ Settings", color = Teal, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun SettingsOptionCard(
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        color = Panel,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color(0xFF263B43)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(17.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
         }
     }
 }

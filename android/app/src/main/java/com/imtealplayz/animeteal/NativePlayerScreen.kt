@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
@@ -95,18 +96,45 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import java.io.File
 import kotlin.math.roundToInt
 
 private val NativePlayerPanel = Color(0xE6101922)
 private val NativePlayerTeal = Color(0xFF2DD4BF)
 private val NativePlayerMuted = Color(0xFFB8C6CC)
+
+/**
+ * Shared on-device cache for recently watched HLS/MP4 bytes. LRU eviction
+ * keeps the cache bounded so long sessions cannot consume all storage.
+ */
+@OptIn(UnstableApi::class)
+private object AnimeTealPlayerCache {
+    @Volatile
+    private var instance: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache {
+        instance?.let { return it }
+        return synchronized(this) {
+            instance ?: SimpleCache(
+                File(context.applicationContext.cacheDir, "animeteal-media-cache"),
+                LeastRecentlyUsedCacheEvictor(512L * 1024L * 1024L),
+                StandaloneDatabaseProvider(context.applicationContext),
+            ).also { instance = it }
+        }
+    }
+}
 
 private data class PlayerTrackOption(
     val group: Tracks.Group,
@@ -194,6 +222,9 @@ fun NativePlayerScreen(
     onDismissResolveError: () -> Unit,
     onBack: () -> Unit,
     onProgress: (Long) -> Unit,
+    previousEpisode: EpisodeItem?,
+    nextEpisode: EpisodeItem?,
+    onNavigateEpisode: (EpisodeItem) -> Unit,
     onTryNextSource: (Long) -> Unit,
     onChangeLanguage: (String, Long) -> Unit,
     onRetry: (Long) -> Unit,
@@ -257,12 +288,22 @@ fun NativePlayerScreen(
             .setReadTimeoutMs(35_000)
             .setDefaultRequestProperties(stream.headers)
 
+        val cachedDataSourceFactory = CacheDataSource.Factory()
+            .setCache(AnimeTealPlayerCache.get(context))
+            .setUpstreamDataSourceFactory(dataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
         val trackSelector = DefaultTrackSelector(context)
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(dataSourceFactory)
+            .setDataSourceFactory(cachedDataSourceFactory)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 300_000, 1_500, 5_000)
+            .setBackBuffer(300_000, true)
+            .build()
 
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
@@ -320,6 +361,7 @@ fun NativePlayerScreen(
     val latestRefreshSources by rememberUpdatedState(onRefreshSources)
     val latestTryNext by rememberUpdatedState(onTryNextSource)
     val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnNavigateEpisode by rememberUpdatedState(onNavigateEpisode)
     val latestOnBack by rememberUpdatedState(onBack)
     val latestOnChangeLanguage by rememberUpdatedState(onChangeLanguage)
     val latestOnRetry by rememberUpdatedState(onRetry)
@@ -568,6 +610,32 @@ fun NativePlayerScreen(
             }
 
             PlayerFadeVisibility(
+                visible = nextEpisode != null &&
+                    duration > 0L &&
+                    currentPosition >= (duration - 20_000L).coerceAtLeast(0L) &&
+                    currentPosition <= duration &&
+                    !controlsLocked,
+                modifier = Modifier.zIndex(2f).align(Alignment.TopEnd).padding(top = 60.dp, end = 14.dp),
+            ) {
+                Surface(
+                    onClick = { nextEpisode?.let(latestOnNavigateEpisode) },
+                    color = Color(0xE6102028),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(22.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, NativePlayerTeal),
+                    shadowElevation = 10.dp,
+                ) {
+                    Text(
+                        "Next episode  ›",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            PlayerFadeVisibility(
                 visible = controlsVisible && !controlsLocked,
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -663,6 +731,26 @@ fun NativePlayerScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(formatPlayerTime(duration), color = NativePlayerMuted, fontSize = 11.sp)
+                        }
+                        if (previousEpisode != null || nextEpisode != null) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (previousEpisode != null) {
+                                    PlayerAction("‹ Previous episode") {
+                                        latestOnNavigateEpisode(previousEpisode)
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
+                                if (nextEpisode != null) {
+                                    PlayerAction("Next episode ›") {
+                                        latestOnNavigateEpisode(nextEpisode)
+                                    }
+                                }
+                            }
                         }
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

@@ -54,7 +54,8 @@ data class AnimeComment(
 class AnimeApi {
     private val base = "https://api.aniraku.tech"
     // The website uses AniList official GraphQL first, with the managed backend as fallback.
-    private val metadataBase = "https://graphql.anilist.co"
+    private val metadataBase = "https://graphql.aniraku.tech"
+    private val officialMetadataBase = "https://graphql.anilist.co"
     private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private val referer = "https://aniraku.tech/"
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -155,35 +156,72 @@ class AnimeApi {
         )
         return root.optJSONObject("data") ?: root
     }
-    private suspend fun anilist(query: String, variables: JSONObject = JSONObject()): JSONObject {
-        val payload = JSONObject().put("query", query).put("variables", variables)
-        return try {
-            val text = withContext(Dispatchers.IO) {
-                val request = Request.Builder()
-                    .url(metadataBase)
-                    .header("Accept", "application/json")
-                    .header("User-Agent", userAgent)
+    private suspend fun requestGraphql(endpoint: String, payload: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            val requestBuilder = Request.Builder()
+                .url(endpoint)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("User-Agent", userAgent)
+                .post(payload.toString().toRequestBody(jsonType))
+
+            // Aniraku's GraphQL mirror applies the same-origin browser gate.
+            // The official AniList endpoint does not need these headers.
+            if (endpoint == metadataBase) {
+                requestBuilder
+                    .header("Origin", "https://aniraku.tech")
                     .header("Referer", referer)
-                    .post(payload.toString().toRequestBody(jsonType))
-                    .build()
-                metadataClient.newCall(request).execute().use { response ->
-                    val responseText = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        throw IOException("Anime catalogue mirror returned HTTP ${response.code}.")
-                    }
-                    if (responseText.isBlank()) throw IOException("Anime catalogue mirror returned an empty response.")
-                    responseText
-                }
             }
-            graphData(JSONObject(text))
-        } catch (mirrorError: Exception) {
-            // Keep the managed backend as a compatibility fallback if the mirror is unavailable.
-            try {
-                graphData(obj("/api/v1/anilist", body = payload, requestTimeoutMs = 15_000L))
-            } catch (fallbackError: Exception) {
-                throw IOException("Anime catalogue is temporarily unavailable.", fallbackError)
+
+            metadataClient.newCall(requestBuilder.build()).execute().use { response ->
+                val responseText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val message = if (response.code == 429) {
+                        "Catalogue rate limit reached. Please retry shortly."
+                    } else {
+                        "Catalogue endpoint returned HTTP " + response.code + "."
+                    }
+                    throw IOException(message)
+                }
+                if (responseText.isBlank()) {
+                    throw IOException("Catalogue endpoint returned an empty response.")
+                }
+                JSONObject(responseText)
             }
         }
+
+    private suspend fun anilist(query: String, variables: JSONObject = JSONObject()): JSONObject {
+        val payload = JSONObject().put("query", query).put("variables", variables)
+        val failures = mutableListOf<Exception>()
+
+        // Primary: Aniraku's public GraphQL mirror.
+        try {
+            return graphData(requestGraphql(metadataBase, payload))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failures += error
+        }
+
+        // Fallback 1: official AniList. Don't retry into its Retry-After window.
+        try {
+            return graphData(requestGraphql(officialMetadataBase, payload))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failures += error
+        }
+
+        // Fallback 2: Aniraku's cached, rate-aware backend GraphQL proxy.
+        try {
+            return graphData(obj("/api/v1/anilist", body = payload, requestTimeoutMs = 15_000L))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failures += error
+        }
+
+        throw IOException("Anime catalogue is temporarily unavailable.", failures.lastOrNull())
     }
 
     private fun text(obj: JSONObject?, vararg keys: String): String {

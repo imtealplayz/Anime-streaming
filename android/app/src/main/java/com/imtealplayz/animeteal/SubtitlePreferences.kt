@@ -179,13 +179,20 @@ private val subtitleFonts = listOf(
 fun SubtitleSettingsScreen(
     preferences: SubtitlePreferences,
     onChange: (SubtitlePreferences) -> Unit,
+    onBack: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().background(Color(0xFF07090E)),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 15.dp)) {
-            Text("Settings", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
-            Text("Make subtitles look the way you want.", color = SubtitleMuted, fontSize = 12.sp)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+            TextButton(
+                onClick = onBack,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+            ) {
+                Text("‹ Settings", color = SubtitleTeal, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text("Subtitles", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
+            Text("Make captions easier to read and match your screen.", color = SubtitleMuted, fontSize = 12.sp)
         }
         SubtitleSettingsContent(
             preferences = preferences,
@@ -240,6 +247,49 @@ private fun SubtitleSettingsContent(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp),
     ) {
+        SettingsGroup("Quick styles") {
+            val presets = listOf(
+                "Anime" to SubtitlePreferences(),
+                "Classic" to SubtitlePreferences(
+                    textSizeSp = 27f,
+                    backgroundOpacity = 0.48f,
+                    edgeType = CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                    bottomPaddingFraction = 0.07f,
+                ),
+                "Minimal" to SubtitlePreferences(
+                    textSizeSp = 22f,
+                    backgroundOpacity = 0.16f,
+                    edgeType = CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                    bottomPaddingFraction = 0.06f,
+                ),
+                "High contrast" to SubtitlePreferences(
+                    textSizeSp = 28f,
+                    bold = true,
+                    textColor = android.graphics.Color.YELLOW,
+                    backgroundOpacity = 0.92f,
+                    edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    bottomPaddingFraction = 0.09f,
+                ),
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                presets.forEach { (label, preset) ->
+                    ChoiceChip(
+                        label = label,
+                        selected = preferences == preset,
+                        onClick = { onChange(preset) },
+                    )
+                }
+            }
+            Text(
+                "Choose a starting style, then fine-tune each setting below.",
+                color = SubtitleMuted,
+                fontSize = 10.sp,
+            )
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("LIVE PREVIEW", color = SubtitleTeal, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
             Box(
@@ -437,7 +487,7 @@ private fun SubtitlePreviewText(preferences: SubtitlePreferences) {
             shape = RoundedCornerShape(3.dp),
         ) {
             Text(
-                "Subtitles will look like this",
+                "It’s not over yet.\nWe still have a chance.",
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 color = previewColor,
                 fontSize = preferences.textSizeSp.coerceIn(14f, 42f).sp,

@@ -9,14 +9,14 @@ export const revalidate = 0;
 // Version 6+ verifies signedPayload and opens websiteUrl instead.
 const update = {
   protocolVersion: 1,
-  latestVersionCode: 11,
-  latestVersionName: "2.2.7",
-  minimumSupportedVersionCode: 5,
+  latestVersionCode: 12,
+  latestVersionName: "2.2.8",
+  minimumSupportedVersionCode: 12,
   downloadUrl:
     "https://github.com/imtealplayz/Anime-streaming/releases/download/android-latest/AnimeTeal.apk",
   websiteUrl: "https://animeteal.vercel.app/download",
   releaseNotes:
-    "AnimeTeal 2.2.7 fixes playback compatibility with Aniraku's opaque tokenized media and subtitle proxy links. Includes the Home, player controls, Favorites and Watch Later improvements from 2.2.6.",
+    "AnimeTeal 2.2.8 adds Account and Subtitles settings pages, subtitle presets, catalogue API failover, a five-minute on-device playback cache, and Previous/Next episode controls. Versions below 2.2.8 are no longer supported.",
 };
 
 export async function GET() {
