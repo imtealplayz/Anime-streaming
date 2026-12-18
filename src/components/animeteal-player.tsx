@@ -324,6 +324,10 @@ function AnimeTealPlayer({
         ? extension
         : "vtt";
     };
+    // Aniraku's proxy normalizes ASS/SRT/SSA to WebVTT server-side.
+    // The browser must therefore always parse its proxied captions as VTT.
+    const subtitleTypeForTrack = (rawUrl: string) =>
+      usesAnirakuProxy ? "vtt" : getSubtitleType(rawUrl);
 
     const isEnglishTrack = (track: { lang?: string; label?: string }) =>
       /^(en|eng|english)(?:[-_].*)?$/i.test(track.lang || "") ||
@@ -346,7 +350,7 @@ function AnimeTealPlayer({
       default: track === defaultTrack,
       html: track.label || track.lang || "Subtitle",
       url: track.url,
-      type: getSubtitleType(track.url),
+      type: subtitleTypeForTrack(track.url),
     }));
 
     // Direct Subtitle Option based on subOrDub. Dub audio remains selectable
@@ -355,7 +359,7 @@ function AnimeTealPlayer({
       subOrDub === "sub" && defaultTrack && defaultTrackProxyUrl
         ? {
             url: defaultTrackProxyUrl,
-            type: getSubtitleType(defaultTrack.url),
+            type: subtitleTypeForTrack(defaultTrack.url),
             style: {
               color: "#FFFFFF",
               fontSize: "22px",
@@ -443,7 +447,7 @@ function AnimeTealPlayer({
         const showSubtitles = !art.subtitle.show;
         if (showSubtitles && !art.subtitle.url) {
           art.subtitle.switch(defaultTrackProxyUrl, {
-            type: getSubtitleType(defaultTrack!.url),
+            type: subtitleTypeForTrack(defaultTrack!.url),
             name: defaultTrack!.label || defaultTrack!.lang || "Subtitle",
           });
         }
@@ -628,7 +632,7 @@ function AnimeTealPlayer({
             if (item.url && typeof item.url === "string") {
               const proxiedUrl = proxySubtitleUrl(item.url);
               art.subtitle.switch(proxiedUrl, {
-                type: item.type || getSubtitleType(item.url),
+                type: item.type || subtitleTypeForTrack(item.url),
                 name: item.html,
               });
               art.subtitle.show = true;
