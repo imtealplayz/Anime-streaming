@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { toast } from "sonner";
 
 import { useGetAllEpisodes } from "@/query/get-all-episodes";
 
@@ -74,7 +75,11 @@ const VideoPlayerSection = () => {
     (!isLoadingData && (!episodeData || !episodeData.sources?.length));
 
   const [autoSkip, setAutoSkip] = useState<boolean>(true);
-  const [preferredCategory, setPreferredCategory] = useState<"sub" | "dub">("sub");
+  const [preferredCategory, setPreferredCategory] = useState<"sub" | "dub">(() => {
+    if (typeof window === "undefined") return "sub";
+    return window.localStorage.getItem("preferredCategory") === "dub" ? "dub" : "sub";
+  });
+  const [languageNotice, setLanguageNotice] = useState("");
 
   const [anirakuFallbackPools, setAnirakuFallbackPools] =
     useState<FallbackLanguagePools>({ sub: null, dub: null });
@@ -87,6 +92,7 @@ const VideoPlayerSection = () => {
     setUseFallback(false);
     setAnirakuFallbackPools({ sub: null, dub: null });
     setAnirakuFallbackError("");
+    setLanguageNotice("");
     setAnirakuRetryKey(0);
     setAnirakuAutoRefreshAttempted(false);
   }, [activeEpisodeId]);
@@ -95,10 +101,6 @@ const VideoPlayerSection = () => {
     const storedSkip = localStorage.getItem("autoSkip");
     if (storedSkip !== null) setAutoSkip(storedSkip === "true");
 
-    const storedCategory = localStorage.getItem("preferredCategory");
-    if (storedCategory === "sub" || storedCategory === "dub") {
-      setPreferredCategory(storedCategory);
-    }
   }, []);
 
   function onHandleAutoSkipChange(value: boolean) {
@@ -144,30 +146,47 @@ const VideoPlayerSection = () => {
   // per-language server discovery, not the legacy provider metadata.
   const hasSub = isFallbackActive
     ? Boolean(anirakuFallbackPools.sub)
-    : providerNames.some((p) => (rawProviders[p]?.episodes?.sub?.length || 0) > 0);
+    : providerNames.some((p) =>
+        (rawProviders[p]?.episodes?.sub || []).some((ep: any) => ep.number === currentEpNumber),
+      );
   const hasDub = isFallbackActive
     ? Boolean(anirakuFallbackPools.dub)
-    : providerNames.some((p) => (rawProviders[p]?.episodes?.dub?.length || 0) > 0);
+    : providerNames.some((p) =>
+        (rawProviders[p]?.episodes?.dub || []).some((ep: any) => ep.number === currentEpNumber),
+      );
+
+  const unavailableLanguageMessage = (category: "sub" | "dub") =>
+    `${category.toUpperCase()} isn't available for Episode ${currentEpNumber}.`;
 
   const handleCategoryChange = (cat: "sub" | "dub") => {
+    if (isFallbackActive) {
+      if (!anirakuFallbackPools[cat]) {
+        const message = unavailableLanguageMessage(cat);
+        setLanguageNotice(message);
+        toast.warning(message);
+        return;
+      }
+      setLanguageNotice("");
+      setPreferredCategory(cat);
+      localStorage.setItem("preferredCategory", cat);
+      return;
+    }
+
+    const targetEpisode = providerNames
+      .flatMap((pName) => rawProviders[pName]?.episodes?.[cat] || [])
+      .find((episode: any) => episode.number === currentEpNumber && episode.id);
+
+    if (!targetEpisode?.id) {
+      const message = unavailableLanguageMessage(cat);
+      setLanguageNotice(message);
+      toast.warning(message);
+      return;
+    }
+
+    setLanguageNotice("");
     setPreferredCategory(cat);
     localStorage.setItem("preferredCategory", cat);
-
-    // In fallback mode, switching language selects the already-discovered
-    // Aniraku pool and must not change the legacy episode ID.
-    if (isFallbackActive) return;
-
-    // Switch active episode to the first available server of that category for current episode
-    if (providerNames.length > 0) {
-      for (const pName of providerNames) {
-        const pData = rawProviders[pName]?.episodes?.[cat] || [];
-        const targetEp = pData.find((ep: any) => ep.number === currentEpNumber) || pData[0];
-        if (targetEp?.id) {
-          setSelectedEpisode(targetEp.id);
-          break;
-        }
-      }
-    }
+    setSelectedEpisode(targetEpisode.id);
   };
 
   // Synchronize activeEpisodeId category with preferredCategory ("sub" or "dub")
@@ -177,16 +196,35 @@ const VideoPlayerSection = () => {
     const cleanParts = activeEpisodeId.replace(/^\//, "").split("/");
     const activeCat = cleanParts[3] === "dub" ? "dub" : "sub";
 
-    // If active episode category does not match preferredCategory, switch to preferredCategory if available
-    if (activeCat !== preferredCategory) {
-      for (const pName of providerNames) {
-        const pData = rawProviders[pName]?.episodes?.[preferredCategory] || [];
-        const targetEp = pData.find((ep: any) => ep.number === currentEpNumber);
-        if (targetEp?.id) {
-          setSelectedEpisode(targetEp.id);
-          break;
-        }
-      }
+    // Only switch to a language when that exact episode exists for it.
+    if (activeCat === preferredCategory) {
+      setLanguageNotice("");
+      return;
+    }
+
+    const preferredEpisode = providerNames
+      .flatMap((pName) => rawProviders[pName]?.episodes?.[preferredCategory] || [])
+      .find((episode: any) => episode.number === currentEpNumber && episode.id);
+
+    if (preferredEpisode?.id) {
+      setSelectedEpisode(preferredEpisode.id);
+      return;
+    }
+
+    const otherCategory = preferredCategory === "sub" ? "dub" : "sub";
+    const otherEpisode = providerNames
+      .flatMap((pName) => rawProviders[pName]?.episodes?.[otherCategory] || [])
+      .find((episode: any) => episode.number === currentEpNumber && episode.id);
+
+    if (otherEpisode?.id) {
+      const message = `${preferredCategory.toUpperCase()} isn't available for Episode ${currentEpNumber}. Switching to ${otherCategory.toUpperCase()}.`;
+      setLanguageNotice(message);
+      toast.warning(message, { duration: 5000 });
+      setPreferredCategory(otherCategory);
+      localStorage.setItem("preferredCategory", otherCategory);
+      setSelectedEpisode(otherEpisode.id);
+    } else {
+      setLanguageNotice(unavailableLanguageMessage(preferredCategory));
     }
   }, [
     currentEpNumber,
@@ -200,14 +238,20 @@ const VideoPlayerSection = () => {
   ]);
 
   const handleProviderSelect = (pName: string, category: "sub" | "dub") => {
+    const targetEpisode = (rawProviders[pName]?.episodes?.[category] || [])
+      .find((episode: any) => episode.number === currentEpNumber && episode.id);
+
+    if (!targetEpisode?.id) {
+      const message = `${category.toUpperCase()} isn't available from ${pName} for Episode ${currentEpNumber}.`;
+      setLanguageNotice(message);
+      toast.warning(message);
+      return;
+    }
+
+    setLanguageNotice("");
     setPreferredCategory(category);
     localStorage.setItem("preferredCategory", category);
-
-    const pData = rawProviders[pName]?.episodes?.[category] || [];
-    const targetEp = pData.find((ep: any) => ep.number === currentEpNumber) || pData[0];
-    if (targetEp?.id) {
-      setSelectedEpisode(targetEp.id);
-    }
+    setSelectedEpisode(targetEpisode.id);
   };
 
   // Cleanly extract active provider and category regardless of leading slash e.g. "watch/kiwi/178005/sub/slug"
@@ -384,8 +428,13 @@ const VideoPlayerSection = () => {
         dub: preferredLanguage === "dub" ? preferredResult.pool : otherResult.pool,
       });
       if (!preferredResult.pool && otherResult.pool) {
+        const message = `${preferredLanguage.toUpperCase()} isn't available for Episode ${episode}. Switching to ${otherLanguage.toUpperCase()}.`;
+        setLanguageNotice(message);
+        toast.warning(message, { duration: 5000 });
         setPreferredCategory(otherLanguage);
         localStorage.setItem("preferredCategory", otherLanguage);
+      } else if (preferredResult.pool) {
+        setLanguageNotice("");
       }
       const errors = [!preferredResult.pool ? preferredResult.error : null, !otherResult.pool ? otherResult.error : null].filter(Boolean);
       setAnirakuFallbackError(!preferredResult.pool && !otherResult.pool ? errors.join(" ") : "");
@@ -398,24 +447,7 @@ const VideoPlayerSection = () => {
     };
   }, [isFallbackActive, animeIdParam, currentEpNumber, anirakuRetryKey]);
 
-  // If the saved language is unavailable for this episode but the other
-  // language has a playable pool, switch automatically.
-  useEffect(() => {
-    if (!isFallbackActive || anirakuFallbackLoading) return;
-    const otherCategory = preferredCategory === "sub" ? "dub" : "sub";
-    if (
-      !anirakuFallbackPools[preferredCategory] &&
-      anirakuFallbackPools[otherCategory]
-    ) {
-      setPreferredCategory(otherCategory);
-      localStorage.setItem("preferredCategory", otherCategory);
-    }
-  }, [
-    isFallbackActive,
-    anirakuFallbackLoading,
-    anirakuFallbackPools,
-    preferredCategory,
-  ]);
+
 
 
   if (!activeEpisodeId || isLoadingData) {
