@@ -4,8 +4,14 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.ActivityInfo
 import android.view.GestureDetector
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
 import android.view.MotionEvent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -91,6 +97,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.TrackSelectionOverride
@@ -108,6 +115,8 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -133,6 +142,38 @@ private object AnimeTealPlayerCache {
                 StandaloneDatabaseProvider(context.applicationContext),
             ).also { instance = it }
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private suspend fun capturePlayerViewFrame(playerView: PlayerView): Bitmap? {
+    val surface = playerView.videoSurfaceView ?: return null
+    if (!surface.isAttachedToWindow || surface.width <= 0 || surface.height <= 0) return null
+
+    return when (surface) {
+        is TextureView -> surface.bitmap
+        is SurfaceView -> {
+            if (!surface.holder.surface.isValid) return null
+            val bitmap = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
+            suspendCancellableCoroutine { continuation ->
+                PixelCopy.request(
+                    surface,
+                    bitmap,
+                    { result ->
+                        if (!continuation.isActive) {
+                            bitmap.recycle()
+                        } else if (result == PixelCopy.SUCCESS) {
+                            continuation.resume(bitmap)
+                        } else {
+                            bitmap.recycle()
+                            continuation.resume(null)
+                        }
+                    },
+                    Handler(Looper.getMainLooper()),
+                )
+            }
+        }
+        else -> null
     }
 }
 
@@ -213,6 +254,8 @@ fun NativePlayerScreen(
     category: String,
     subtitlePreferences: SubtitlePreferences,
     onSubtitlePreferencesChange: (SubtitlePreferences) -> Unit,
+    captureEpisodeThumbnail: Boolean,
+    onEpisodeThumbnail: (Bitmap) -> Unit,
     initialPositionMs: Long,
     hasAlternateSource: Boolean,
     hasRefreshedSources: Boolean,
@@ -279,6 +322,7 @@ fun NativePlayerScreen(
     var repeatEnabled by remember(stream.url, category) { mutableStateOf(false) }
     var dialog by remember(stream.url, category) { mutableStateOf<String?>(null) }
     var trackRevision by remember(stream.url, category) { mutableIntStateOf(0) }
+    var playerView by remember(player) { mutableStateOf<PlayerView?>(null) }
     val errorHandled = remember(stream.url, category) { mutableStateOf(false) }
 
     val player = remember(stream.url, category) {
@@ -361,6 +405,7 @@ fun NativePlayerScreen(
     val latestRefreshSources by rememberUpdatedState(onRefreshSources)
     val latestTryNext by rememberUpdatedState(onTryNextSource)
     val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnEpisodeThumbnail by rememberUpdatedState(onEpisodeThumbnail)
     val latestOnNavigateEpisode by rememberUpdatedState(onNavigateEpisode)
     val latestOnBack by rememberUpdatedState(onBack)
     val latestOnChangeLanguage by rememberUpdatedState(onChangeLanguage)
@@ -418,6 +463,22 @@ fun NativePlayerScreen(
             latestOnProgress(currentPosition)
             trackRevision++
             delay(5_000)
+        }
+    }
+
+    LaunchedEffect(player, playerView, captureEpisodeThumbnail, isBuffering) {
+        val view = playerView ?: return@LaunchedEffect
+        if (!captureEpisodeThumbnail || isBuffering) return@LaunchedEffect
+
+        repeat(3) { attempt ->
+            delay(if (attempt == 0) 1_000L else 1_200L)
+            if (player.playbackState != Player.STATE_READY) return@LaunchedEffect
+
+            val frame = capturePlayerViewFrame(view)
+            if (frame != null) {
+                latestOnEpisodeThumbnail(frame)
+                return@LaunchedEffect
+            }
         }
     }
 
@@ -526,6 +587,7 @@ fun NativePlayerScreen(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
+                        playerView = this
                         this.player = player
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -540,6 +602,7 @@ fun NativePlayerScreen(
                     }
                 },
                 update = { view ->
+                    playerView = view
                     view.player = player
                     view.keepScreenOn = true
                     applySubtitlePreferences(view, subtitlePreferences)

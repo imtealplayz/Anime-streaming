@@ -103,9 +103,9 @@ jobs:
           tag_name: android-latest
           name: AnimeTeal Android (Latest)
           body: |
-            AnimeTeal Android v2.2.8 (versionCode 12).
+            AnimeTeal Android v2.2.9 (versionCode 13).
 
-            Adds Account and Subtitles settings, subtitle style presets, catalogue API failover, a five-minute on-device playback cache, and Previous/Next episode controls.
+            Adds episode-specific Continue Watching thumbnails captured from the native video player. Existing playback progress, subtitle preferences, and signing identity are preserved.
 
             Download AnimeTeal.apk and install it on your Android device. This release uses AnimeTeal's permanent Android signing key, so existing installations with the same package and signing certificate can upgrade directly.
           target_commitish: main

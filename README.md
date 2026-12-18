@@ -23,8 +23,8 @@
 - Anime discovery, search, trending titles, details, relations, and release schedules through AniList GraphQL.
 - Multi-provider video player with HLS playback, subtitle controls, intro/outro skipping, and fallback sources.
 - No login, signup, Discord OAuth, or account requirement.
-- Continue-watching history stored locally in the browser or Android WebView.
-- Installable PWA for mobile and desktop, plus a lightweight Android WebView app.
+- Continue-watching history stored locally in the browser and native Android app; Android also stores episode-frame thumbnails on-device.
+- Installable PWA for mobile and desktop, plus a separate Kotlin + Jetpack Compose Android app with native Media3 playback.
 - Optional read-only legacy community comments/profile data when a PocketBase endpoint is configured.
 
 Streaming sources are provided by external services. Availability and playback quality can vary by title, provider, region, or time.
@@ -46,14 +46,9 @@ Standalone mode uses AniList and the app's internal proxy routes. No login servi
 
 ## Android APK
 
-An installable WebView APK can be built from the `android/` project. The GitHub Actions workflow builds a debug APK when Android app files change on `main`, or when manually dispatched.
+AnimeTeal's Android app is a native Kotlin + Jetpack Compose application with Media3 video playback. Android source changes on `main` trigger the release APK workflow, which signs the APK using the existing permanent release key and checks its certificate fingerprint before publishing.
 
-1. Open the repository's **Actions** tab.
-2. Run **Build AnimeTeal Android APK** (or wait for the workflow triggered by an Android source change).
-3. Open the successful run and download the `animeteal-android-apk` artifact.
-4. Extract `app-debug.apk` and install it on your Android device.
-
-The APK opens the deployed AnimeTeal website and requires an internet connection for discovery and streaming.
+For installation, use the current `AnimeTeal.apk` asset from the `android-latest` GitHub release or the official [Android download page](https://animeteal.vercel.app/download). The app uses the managed anime service for discovery and streaming, while watch progress and episode thumbnails are stored locally.
 
 ## Environment variables
 

@@ -9,14 +9,14 @@ export const revalidate = 0;
 // Version 6+ verifies signedPayload and opens websiteUrl instead.
 const update = {
   protocolVersion: 1,
-  latestVersionCode: 12,
-  latestVersionName: "2.2.8",
+  latestVersionCode: 13,
+  latestVersionName: "2.2.9",
   minimumSupportedVersionCode: 12,
   downloadUrl:
     "https://github.com/imtealplayz/Anime-streaming/releases/download/android-latest/AnimeTeal.apk",
   websiteUrl: "https://animeteal.vercel.app/download",
   releaseNotes:
-    "AnimeTeal 2.2.8 adds Account and Subtitles settings pages, subtitle presets, catalogue API failover, a five-minute on-device playback cache, and Previous/Next episode controls. Versions below 2.2.8 are no longer supported.",
+    "AnimeTeal 2.2.9 adds episode-specific Continue Watching thumbnails captured during playback. Existing local watch progress and the app's current playback controls are preserved.",
 };
 
 export async function GET() {

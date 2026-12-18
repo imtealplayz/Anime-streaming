@@ -1,6 +1,7 @@
 package com.imtealplayz.animeteal
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.File
+import java.io.FileOutputStream
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -59,8 +62,10 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -77,6 +82,7 @@ private data class WatchEntry(
     val anime: AnimeItem,
     val episode: EpisodeItem,
     val positionMs: Long,
+    val thumbnailPath: String = "",
 )
 
 private data class PlaybackSession(
@@ -87,12 +93,14 @@ private data class PlaybackSession(
     val category: String,
     val initialPositionMs: Long,
     val sourceRefreshAttempts: Int = 0,
+    val captureEpisodeThumbnail: Boolean = false,
     val previousEpisode: EpisodeItem? = null,
     val nextEpisode: EpisodeItem? = null,
 )
 
 private class LocalLibrary(context: Context) {
-    private val prefs = context.getSharedPreferences("animeteal_native", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("animeteal_native", Context.MODE_PRIVATE)
 
     init {
         // Clear the old user-editable endpoint preference from previous builds.
@@ -126,6 +134,15 @@ private class LocalLibrary(context: Context) {
         return items
     }
 
+    private fun episodeThumbnailFile(animeId: String, episodeNumber: Int): File {
+        val safeId = animeId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val directory = File(appContext.filesDir, "episode-thumbnails")
+        return File(directory, safeId + "-" + episodeNumber + ".jpg")
+    }
+
+    fun hasEpisodeThumbnail(animeId: String, episodeNumber: Int): Boolean =
+        episodeThumbnailFile(animeId, episodeNumber).isFile
+
     fun history(): List<WatchEntry> {
         val array = try {
             JSONArray(prefs.getString("history", "[]") ?: "[]")
@@ -137,6 +154,9 @@ private class LocalLibrary(context: Context) {
                 val obj = array.optJSONObject(index) ?: continue
                 val anime = obj.optJSONObject("anime") ?: continue
                 val episode = obj.optJSONObject("episode") ?: continue
+                val thumbnailPath = obj.optString("thumbnailPath")
+                    .takeIf { it.isNotBlank() && File(it).isFile }
+                    .orEmpty()
                 add(
                     WatchEntry(
                         anime = cardFromJson(anime),
@@ -146,19 +166,16 @@ private class LocalLibrary(context: Context) {
                             title = episode.optString("title", "Episode"),
                         ),
                         positionMs = obj.optLong("positionMs", 0L),
+                        thumbnailPath = thumbnailPath,
                     )
                 )
             }
         }
     }
 
-    fun saveProgress(anime: AnimeItem, episode: EpisodeItem, positionMs: Long) {
-        val existing = history().toMutableList()
-        val index = existing.indexOfFirst { it.anime.id == anime.id }
-        if (index >= 0) existing.removeAt(index)
-        existing.add(0, WatchEntry(anime, episode, positionMs))
+    private fun storeHistory(entries: List<WatchEntry>) {
         val array = JSONArray()
-        existing.take(30).forEach { item ->
+        entries.take(30).forEach { item ->
             array.put(
                 JSONObject()
                     .put("anime", cardToJson(item.anime))
@@ -170,9 +187,53 @@ private class LocalLibrary(context: Context) {
                             .put("title", item.episode.title)
                     )
                     .put("positionMs", item.positionMs)
+                    .put("thumbnailPath", item.thumbnailPath)
             )
         }
         prefs.edit().putString("history", array.toString()).apply()
+    }
+
+    fun saveProgress(anime: AnimeItem, episode: EpisodeItem, positionMs: Long) {
+        val existing = history()
+        val previous = existing.firstOrNull { it.anime.id == anime.id }
+        val thumbnailPath = if (previous?.episode?.id == episode.id) {
+            previous.thumbnailPath
+        } else {
+            if (!previous?.thumbnailPath.isNullOrBlank()) File(previous!!.thumbnailPath).delete()
+            ""
+        }
+        val updated = existing.filterNot { it.anime.id == anime.id }.toMutableList()
+        updated.add(0, WatchEntry(anime, episode, positionMs, thumbnailPath))
+        storeHistory(updated)
+    }
+
+    fun saveEpisodeThumbnail(anime: AnimeItem, episode: EpisodeItem, bitmap: Bitmap): Boolean {
+        val file = episodeThumbnailFile(anime.id, episode.number)
+        return try {
+            file.parentFile?.mkdirs()
+            FileOutputStream(file).use { output ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 86, output)) {
+                    throw IllegalStateException("Could not encode episode thumbnail.")
+                }
+                output.flush()
+            }
+
+            val entries = history().toMutableList()
+            val index = entries.indexOfFirst { it.anime.id == anime.id }
+            if (index >= 0 && entries[index].episode.id == episode.id) {
+                entries[index] = entries[index].copy(thumbnailPath = file.absolutePath)
+            } else {
+                if (index >= 0) entries.removeAt(index)
+                entries.add(0, WatchEntry(anime, episode, 0L, file.absolutePath))
+            }
+            storeHistory(entries)
+            true
+        } catch (_: Exception) {
+            file.delete()
+            false
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
     }
 
     private fun readCards(key: String): List<AnimeItem> {
@@ -369,6 +430,7 @@ fun AnimeTealApp() {
                     category = category,
                     initialPositionMs = savedPositionMs,
                     sourceRefreshAttempts = if (refreshSources) refreshAttemptCount + 1 else refreshAttemptCount,
+                    captureEpisodeThumbnail = !library.hasEpisodeThumbnail(anime.id, episode.number),
                     previousEpisode = previousEpisode,
                     nextEpisode = nextEpisode,
                 )
@@ -424,6 +486,25 @@ fun AnimeTealApp() {
                         },
                         subtitlePreferences = subtitlePreferences,
                         onSubtitlePreferencesChange = ::changeSubtitlePreferences,
+                        captureEpisodeThumbnail = state.captureEpisodeThumbnail,
+                        onEpisodeThumbnail = { bitmap ->
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) {
+                                    library.saveEpisodeThumbnail(state.anime, state.episode, bitmap)
+                                }
+                                if (saved) {
+                                    history.clear()
+                                    history.addAll(library.history())
+                                    val activeSession = playerState
+                                    if (
+                                        activeSession?.anime?.id == state.anime.id &&
+                                        activeSession.episode.id == state.episode.id
+                                    ) {
+                                        playerState = activeSession.copy(captureEpisodeThumbnail = false)
+                                    }
+                                }
+                            }
+                        },
                         initialPositionMs = state.initialPositionMs,
                         hasAlternateSource = state.alternatives.isNotEmpty(),
                         hasRefreshedSources = state.sourceRefreshAttempts > 0,
@@ -852,32 +933,75 @@ private fun ContinueWatchingSection(
         } else {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                 items(history, key = { "continue:" + it.anime.id }) { entry ->
+                    val thumbnailModel = entry.thumbnailPath
+                        .takeIf { it.isNotBlank() && File(it).isFile }
+                        ?.let(::File) ?: entry.anime.poster
                     Surface(
                         onClick = { onResume(entry) },
-                        modifier = Modifier.width(254.dp),
+                        modifier = Modifier.width(222.dp),
                         color = Panel,
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, Color(0x334C626D)),
                     ) {
-                        Row(
-                            Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(11.dp),
-                        ) {
-                            AsyncImage(
-                                model = entry.anime.poster,
-                                contentDescription = entry.anime.name,
-                                modifier = Modifier.width(78.dp).height(106.dp).clip(RoundedCornerShape(10.dp)).background(Panel2),
-                                contentScale = ContentScale.Crop,
-                            )
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(entry.anime.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("Episode " + entry.episode.number, color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Text(entry.episode.title, color = Muted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Teal, modifier = Modifier.size(16.dp))
-                                    Text("Resume", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Column {
+                            Box(
+                                Modifier.fillMaxWidth().height(125.dp).background(Panel2)
+                            ) {
+                                AsyncImage(
+                                    model = thumbnailModel,
+                                    contentDescription = entry.anime.name + " episode " + entry.episode.number,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                )
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(listOf(Color.Transparent, Color(0x66000000)))
+                                    )
+                                )
+                                Surface(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    color = Color(0xB8000000),
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(9.dp).size(22.dp),
+                                    )
                                 }
+                                Surface(
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp),
+                                    color = Color(0xB8000000),
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Text(
+                                        "EP " + entry.episode.number,
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            Column(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    entry.anime.name,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "Continue from episode " + entry.episode.number,
+                                    color = Muted,
+                                    fontSize = 10.sp,
+                                )
                             }
                         }
                     }
