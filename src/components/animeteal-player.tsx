@@ -277,10 +277,25 @@ function AnimeTealPlayer({
     skipTimesRef.current.outroStart = outroStart;
     skipTimesRef.current.outroEnd = outroEnd; // Store the raw value
 
-    // Subtitle URLs from Aniraku are intentionally raw. Wrap them with
-    // its media proxy and forward the same headers used for the video source.
-    // Legacy sources keep using the existing /api/proxy route.
-    const usesAnirakuProxy = Boolean(uri?.includes("/api/v1/proxy?"));
+    // The video URL is normalized to AnimeTeal's /api/proxy route before it
+    // reaches ArtPlayer. Detect Aniraku from the original source instead of
+    // inspecting that already-rewritten URL, or raw subtitle tracks skip the
+    // Aniraku media proxy and lose its request handling.
+    const usesAnirakuProxy = (() => {
+      try {
+        const sourceUrl = new URL(
+          episodeInfo?.sources?.[0]?.url || "",
+          ANIRAKU_API_BASE_URL,
+        );
+        const hostname = sourceUrl.hostname.toLowerCase();
+        return (
+          (hostname === "aniraku.tech" || hostname.endsWith(".aniraku.tech")) &&
+          sourceUrl.pathname === "/api/v1/proxy"
+        );
+      } catch {
+        return false;
+      }
+    })();
     const proxySubtitleUrl = (rawUrl: string) => {
       if (!rawUrl) return rawUrl;
 
@@ -314,13 +329,6 @@ function AnimeTealPlayer({
       /^(en|eng|english)(?:[-_].*)?$/i.test(track.lang || "") ||
       /english/i.test(track.label || "");
 
-    const trackOptions: any = (episodeInfo?.subtitles ?? []).map((track) => ({
-      default: isEnglishTrack(track),
-      html: track.label || track.lang || "Subtitle",
-      url: track.url,
-      type: getSubtitleType(track.url),
-    }));
-
     const defaultTrack =
       episodeInfo?.subtitles?.find(isEnglishTrack) ||
       episodeInfo?.subtitles?.[0];
@@ -328,6 +336,18 @@ function AnimeTealPlayer({
     const defaultTrackProxyUrl = defaultTrack
       ? proxySubtitleUrl(defaultTrack.url)
       : undefined;
+    const hasSubtitleTracks = (episodeInfo?.subtitles ?? []).some(
+      (track) => typeof track?.url === "string" && track.url.length > 0,
+    );
+    const shouldStartWithSubtitles =
+      subOrDub === "sub" && Boolean(defaultTrackProxyUrl);
+
+    const trackOptions: any = (episodeInfo?.subtitles ?? []).map((track) => ({
+      default: track === defaultTrack,
+      html: track.label || track.lang || "Subtitle",
+      url: track.url,
+      type: getSubtitleType(track.url),
+    }));
 
     // Direct Subtitle Option based on subOrDub. Dub audio remains selectable
     // independently; captions can still be enabled manually when available.
@@ -345,6 +365,94 @@ function AnimeTealPlayer({
             escape: false,
           }
         : {};
+
+    const seekBy = (seconds: number) => {
+      const art = artInstanceRef.current;
+      if (!art || !Number.isFinite(art.duration) || art.duration <= 0) return;
+      art.seek = Math.max(0, Math.min(art.duration, art.currentTime + seconds));
+    };
+
+    const rewindControl = {
+      name: "seek-back-10",
+      index: 5,
+      position: "left",
+      html: `
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
+          <path d="M9 5 4 9l5 4M4 9h9a7 7 0 1 1-6.4 4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="12" y="16" text-anchor="middle" font-size="6.5" font-weight="700" fill="currentColor">10</text>
+        </svg>`,
+      tooltip: "Rewind 10 seconds",
+      style: {
+        width: "36px",
+        height: "36px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: "pointer",
+      },
+      click: () => seekBy(-10),
+    };
+
+    const forwardControl = {
+      name: "seek-forward-10",
+      index: 6,
+      position: "left",
+      html: `
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
+          <path d="m15 5 5 4-5 4m5-4h-9a7 7 0 1 0 6.4 4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="12" y="16" text-anchor="middle" font-size="6.5" font-weight="700" fill="currentColor">10</text>
+        </svg>`,
+      tooltip: "Forward 10 seconds",
+      style: {
+        width: "36px",
+        height: "36px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: "pointer",
+      },
+      click: () => seekBy(10),
+    };
+
+    const captionsControl = {
+      name: "captions-toggle",
+      index: 20,
+      position: "right",
+      html: `
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M7 10.2c.5-.7 1.1-1 1.9-1 .7 0 1.3.2 1.8.7M7 13.3c.5.7 1.1 1 1.9 1 .7 0 1.3-.2 1.8-.7M13.5 10.2c.5-.7 1.1-1 1.9-1 .7 0 1.3.2 1.8.7M13.5 13.3c.5.7 1.1 1 1.9 1 .7 0 1.3-.2 1.8-.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>`,
+      tooltip: hasSubtitleTracks ? "Toggle subtitles" : "No subtitles available",
+      style: {
+        width: "36px",
+        height: "36px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: "pointer",
+      },
+      click: (controlItem: any) => {
+        const art = artInstanceRef.current;
+        if (!art) return;
+        if (!hasSubtitleTracks || !defaultTrackProxyUrl) {
+          art.notice.show = "No subtitle tracks are available for this source.";
+          return;
+        }
+
+        const showSubtitles = !art.subtitle.show;
+        if (showSubtitles && !art.subtitle.url) {
+          art.subtitle.switch(defaultTrackProxyUrl, {
+            type: getSubtitleType(defaultTrack!.url),
+            name: defaultTrack!.label || defaultTrack!.lang || "Subtitle",
+          });
+        }
+        art.subtitle.show = showSubtitles;
+        if (controlItem?.style) {
+          controlItem.style.color = showSubtitles ? "#22d3ee" : "";
+        }
+      },
+    };
 
     const manualSkipControl = {
       name: "manual-skip", // Unique name
@@ -500,14 +608,18 @@ function AnimeTealPlayer({
           selector: [
             {
               html: "Display",
-              tooltip: subOrDub === "sub" ? "Hide" : "Show", // Initial state based on prop
-              switch: subOrDub === "sub", // Switch is ON if sub
+              tooltip: shouldStartWithSubtitles ? "Hide" : "Show",
+              switch: shouldStartWithSubtitles,
               onSwitch: function(item) {
-                const showSubtitle = !item.switch; // The new state
+                const showSubtitle = !item.switch;
+                if (showSubtitle && (!hasSubtitleTracks || !defaultTrackProxyUrl)) {
+                  art.notice.show = "No subtitle tracks are available for this source.";
+                  item.tooltip = "Show";
+                  return false;
+                }
                 art.subtitle.show = showSubtitle;
                 item.tooltip = showSubtitle ? "Hide" : "Show";
-                console.log(`Subtitle display set to: ${showSubtitle}`);
-                return showSubtitle; // Return the new switch state
+                return showSubtitle;
               },
             },
             ...trackOptions, // Add subtitle track choices
@@ -519,13 +631,14 @@ function AnimeTealPlayer({
                 type: item.type || getSubtitleType(item.url),
                 name: item.html,
               });
+              art.subtitle.show = true;
               return item.html ?? "Subtitle";
             }
             return item.html ?? "Subtitle";
           },
         },
       ],
-      controls: [manualSkipControl],
+      controls: [rewindControl, forwardControl, manualSkipControl, captionsControl],
       highlight: [
         ...generateHighlights(
           episodeInfo?.intro?.start,
