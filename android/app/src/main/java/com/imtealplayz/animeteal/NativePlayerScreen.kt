@@ -322,7 +322,6 @@ fun NativePlayerScreen(
     var repeatEnabled by remember(stream.url, category) { mutableStateOf(false) }
     var dialog by remember(stream.url, category) { mutableStateOf<String?>(null) }
     var trackRevision by remember(stream.url, category) { mutableIntStateOf(0) }
-    var playerView by remember(player) { mutableStateOf<PlayerView?>(null) }
     val errorHandled = remember(stream.url, category) { mutableStateOf(false) }
 
     val player = remember(stream.url, category) {
@@ -399,6 +398,8 @@ fun NativePlayerScreen(
                 playWhenReady = true
             }
     }
+
+    var playerView by remember(player) { mutableStateOf<PlayerView?>(null) }
 
     val latestHasAlternative by rememberUpdatedState(hasAlternateSource)
     val latestHasRefreshedSources by rememberUpdatedState(hasRefreshedSources)
