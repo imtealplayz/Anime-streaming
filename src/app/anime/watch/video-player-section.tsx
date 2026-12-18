@@ -75,10 +75,8 @@ const VideoPlayerSection = () => {
     (!isLoadingData && (!episodeData || !episodeData.sources?.length));
 
   const [autoSkip, setAutoSkip] = useState<boolean>(true);
-  const [preferredCategory, setPreferredCategory] = useState<"sub" | "dub">(() => {
-    if (typeof window === "undefined") return "sub";
-    return window.localStorage.getItem("preferredCategory") === "dub" ? "dub" : "sub";
-  });
+  const [preferredCategory, setPreferredCategory] = useState<"sub" | "dub">("sub");
+  const [languagePreferenceReady, setLanguagePreferenceReady] = useState(false);
   const [languageNotice, setLanguageNotice] = useState("");
 
   const [anirakuFallbackPools, setAnirakuFallbackPools] =
@@ -100,6 +98,11 @@ const VideoPlayerSection = () => {
     const storedSkip = localStorage.getItem("autoSkip");
     if (storedSkip !== null) setAutoSkip(storedSkip === "true");
 
+    const storedCategory = localStorage.getItem("preferredCategory");
+    if (storedCategory === "sub" || storedCategory === "dub") {
+      setPreferredCategory(storedCategory);
+    }
+    setLanguagePreferenceReady(true);
   }, []);
 
   function onHandleAutoSkipChange(value: boolean) {
@@ -194,7 +197,7 @@ const VideoPlayerSection = () => {
 
   // Synchronize activeEpisodeId category with preferredCategory ("sub" or "dub")
   useEffect(() => {
-    if (isFallbackActive || !providerNames.length || !allEpisodesData?.rawResponse?.providers) return;
+    if (!languagePreferenceReady || isFallbackActive || !providerNames.length || !allEpisodesData?.rawResponse?.providers) return;
 
     const cleanParts = activeEpisodeId.replace(/^\//, "").split("/");
     const activeCat = cleanParts[3] === "dub" ? "dub" : "sub";
@@ -237,6 +240,7 @@ const VideoPlayerSection = () => {
     setSelectedEpisode,
     allEpisodesData,
     isFallbackActive,
+    languagePreferenceReady,
   ]);
 
   const handleProviderSelect = (pName: string, category: "sub" | "dub") => {
@@ -276,6 +280,7 @@ const VideoPlayerSection = () => {
       setAnirakuFallbackLoading(false);
       return;
     }
+    if (!languagePreferenceReady) return;
 
     const animeId = Number(animeIdParam);
     const episode = Number(currentEpNumber);
@@ -447,7 +452,7 @@ const VideoPlayerSection = () => {
       isCurrent = false;
       controller.abort();
     };
-  }, [isFallbackActive, animeIdParam, currentEpNumber, anirakuRetryKey]);
+  }, [isFallbackActive, languagePreferenceReady, animeIdParam, currentEpNumber, anirakuRetryKey]);
 
 
 
