@@ -92,7 +92,6 @@ const VideoPlayerSection = () => {
     setUseFallback(false);
     setAnirakuFallbackPools({ sub: null, dub: null });
     setAnirakuFallbackError("");
-    setLanguageNotice("");
     setAnirakuRetryKey(0);
     setAnirakuAutoRefreshAttempted(false);
   }, [activeEpisodeId]);
@@ -117,6 +116,10 @@ const VideoPlayerSection = () => {
   const currentEpNumber =
     episodeList.find((e) => e.episodeId === activeEpisodeId)?.number ||
     (epParam ? Number(epParam) : 1);
+  useEffect(() => {
+    setLanguageNotice("");
+  }, [currentEpNumber]);
+
   const currentEpisodeIndex = episodeList.findIndex((episode) => episode.number === currentEpNumber);
   const previousEpisode = currentEpisodeIndex > 0 ? episodeList[currentEpisodeIndex - 1] : undefined;
   const nextEpisode = currentEpisodeIndex >= 0 ? episodeList[currentEpisodeIndex + 1] : undefined;
@@ -198,7 +201,6 @@ const VideoPlayerSection = () => {
 
     // Only switch to a language when that exact episode exists for it.
     if (activeCat === preferredCategory) {
-      setLanguageNotice("");
       return;
     }
 
