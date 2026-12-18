@@ -499,6 +499,15 @@ const VideoPlayerSection = () => {
 
     return (
       <div className="flex flex-col gap-4 w-full">
+        {languageNotice && (
+          <Alert variant="default" className="rounded-xl border-amber-500/25 bg-amber-950/30 text-amber-100">
+            <AlertCircle className="h-4 w-4 text-amber-300" />
+            <AlertTitle className="font-bold">Language unavailable</AlertTitle>
+            <AlertDescription className="text-amber-100/80">
+              {languageNotice}
+            </AlertDescription>
+          </Alert>
+        )}
         <AnimeTealPlayer
           key={`${activeCategory}-${anirakuFallbackData.sources[0]?.url}-${anirakuRetryKey}`}
           episodeInfo={anirakuFallbackData}
@@ -582,6 +591,15 @@ const VideoPlayerSection = () => {
 
   return (
     <div>
+        {languageNotice && (
+          <Alert variant="default" className="rounded-xl border-amber-500/25 bg-amber-950/30 text-amber-100">
+            <AlertCircle className="h-4 w-4 text-amber-300" />
+            <AlertTitle className="font-bold">Language unavailable</AlertTitle>
+            <AlertDescription className="text-amber-100/80">
+              {languageNotice}
+            </AlertDescription>
+          </Alert>
+        )}
       <AnimeTealPlayer
         key={episodeData.sources?.[0]?.url}
         episodeInfo={episodeData}
